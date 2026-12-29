@@ -15,6 +15,7 @@ clang++ -std=c++17 -O1 -g -w -fsanitize=address,undefined -fno-sanitize=function
 clang++ -std=c++17 -O1 -g -w -fsanitize=address,undefined -fno-sanitize=function -Itests/fake tests/title.cpp -o "$T/title" & ids+=($!)
 clang++ -std=c++17 -O1 -g -w -fsanitize=address,undefined -fno-sanitize=function -Itests/fake tests/under.cpp -o "$T/under" & ids+=($!)
 clang++ -std=c++17 -O1 -g -w -fsanitize=address,undefined -fno-sanitize=function -Itests/fake tests/route.cpp -o "$T/route" & ids+=($!)
+clang++ -std=c++17 -O1 -g -w -fsanitize=address,undefined -fno-sanitize=function -Itests/fake tests/release.cpp -o "$T/release" & ids+=($!)
 clang++ -std=c++17 -O1 -g -w -fsanitize=address,undefined -fno-sanitize=function -Itests/fake tests/wheel.cpp -o "$T/wheel" & ids+=($!)
 clang++ -std=c++17 -O1 -g -w -fsanitize=address,undefined -fno-sanitize=function -Itests/fake tests/bluetooth.cpp -o "$T/bluetooth" & ids+=($!)
 clang++ -std=c++17 -O1 -g -w -fsanitize=address,undefined -fno-sanitize=function -Itests/fake tests/fourth.cpp -o "$T/fourth" & ids+=($!)

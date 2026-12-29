@@ -230,8 +230,11 @@ static char macText[18];
 static void makeMac() { const char *h="0123456789ABCDEF"; for(int i=0;i<6;i++) { macText[3*i]=h[pairing::me.mac[i]>>4]; macText[3*i+1]=h[pairing::me.mac[i]&15]; macText[3*i+2]=i<5?':':0; } }
 static const char Name[]="SensusCarPlay",Version[]="950.7.1";
 static const Big Features=0x6144540380ull;
+static bool infoCarAudio;
 static unsigned info() {
     if(!status->now) cluster::read();                      // never in the middle of a session
+    const bool carAudio=shared::area && __atomic_load_n(&shared::area->keepCarAudio,__ATOMIC_ACQUIRE)!=0;
+    infoCarAudio=carAudio;
     w.clear();
     Node *r=w.dict();
     w.set(r,"sourceVersion",Version); w.set(r,"features",w.number(Features)); w.set(r,"statusFlags",4u);
@@ -247,7 +250,8 @@ static unsigned info() {
     Node *e=w.add(a,w.dict());
     w.set(e,"permanentEntity",2u); w.set(e,"resourceID",1u); w.set(e,"takeConstraint",100u); w.set(e,"borrowConstraint",100u);
     e=w.add(a,w.dict());
-    w.set(e,"permanentEntity",1u); w.set(e,"resourceID",2u);
+    w.set(e,"permanentEntity",carAudio ? 2u : 1u); w.set(e,"resourceID",2u);
+    if(carAudio) { w.set(e,"takeConstraint",500u); w.set(e,"borrowConstraint",100u); }
     a=w.set(m,"appStates",w.array());
     state(a,2); state(a,1); state(a,3);
     a=w.set(r,"audioLatencies",w.array());
@@ -323,7 +327,7 @@ struct Text {
 };
 static u8 packet[sizeof message+400];
 static bool send(S to,pairing::Cipher &c,const Text &head,const u8 *body,unsigned n) {
-    memcpy(packet,head.b,head.n); memcpy(packet+head.n,body,n);
+    memcpy(packet,head.b,head.n); if(n) memcpy(packet+head.n,body,n);
     return c.on ? c.send(to,packet,head.n+n) : sock::putAll(to,packet,head.n+n);
 }
 static bool answer(S to,pairing::Cipher &c,const Request &r,unsigned code,const char *type,const u8 *body,unsigned n) {
@@ -429,9 +433,31 @@ static bool change(unsigned type) {
     return command("changeModes",p);
 }
 static enum { Theirs, Borrowed, Taken } sound_;           // the phone's, or ours for a while, or ours
-static unsigned takenSeen,returnedSeen,fingersDone,keysDone,borrowedAt,patience=30000;
+static volatile unsigned played;                         // how often music has begun (route.h)
+static bool wantTake;
+static unsigned takenSeen,returnedSeen,keepSeen,fingersDone,keysDone,borrowedAt,patience=30000;
 static void owner_() {
-    const unsigned t=GetTickCount(),taken=__atomic_load_n(&shared::area->taken,__ATOMIC_ACQUIRE),returned=__atomic_load_n(&shared::area->returned,__ATOMIC_ACQUIRE);
+    const unsigned t=GetTickCount(),keep=__atomic_load_n(&shared::area->keepCarAudio,__ATOMIC_ACQUIRE),
+        taken=__atomic_load_n(&shared::area->taken,__ATOMIC_ACQUIRE),returned=__atomic_load_n(&shared::area->returned,__ATOMIC_ACQUIRE);
+    if(keep!=keepSeen) {
+        keepSeen=keep; takenSeen=taken; returnedSeen=returned; wantTake=false;
+        if(keep) {
+            if(sound_!=Taken) { ihu_log(L"[events] keeping the car's sound: %u",change(Take)); sound_=Taken; }
+        } else {
+            if(sound_!=Theirs) {
+                const unsigned type=sound_==Borrowed ? Unborrow : Untake;
+                ihu_log(L"[events] the phone may take the sound again, way %u: %u",type,change(type));
+                sound_=Theirs;
+            }
+            if(shared::area->sound[0].on && shared::area->sound[0].kind==1) ++played;
+        }
+        return;
+    }
+    if(keep) {
+        takenSeen=taken; returnedSeen=returned;
+        if(sound_!=Taken || wantTake) { wantTake=false; ihu_log(L"[events] keeping the car's sound: %u",change(Take)); sound_=Taken; }
+        return;
+    }
     if(taken!=takenSeen) {
         takenSeen=taken;
         if(sound_==Theirs) { borrowedAt=t; ihu_log(L"[events] the sound is borrowed from the phone: %u",change(Borrow)); sound_=Borrowed; }
@@ -442,13 +468,18 @@ static void owner_() {
     }
     if(sound_==Borrowed && t-borrowedAt>patience) { ihu_log(L"[events] the sound is taken from the phone: %u",change(Take)); sound_=Taken; }
 }
-// The phone plays music again: then it has the sound.
-static volatile unsigned played;                         // how often music has begun (route.h)
-static void music() { ++played; if(sound_!=Theirs) { ihu_log(L"[events] the phone has taken its sound itself"); sound_=Theirs; } }
+// The phone plays music again: then it has the sound, unless we are keeping the car's sound.
+// Deferred to owner_() because music() runs inside SETUP while the shared plist writer holds its reply.
+static void music() {
+    if(shared::area && __atomic_load_n(&shared::area->keepCarAudio,__ATOMIC_ACQUIRE)) { wantTake=true; return; }
+    ++played;
+    if(sound_!=Theirs) { ihu_log(L"[events] the phone has taken its sound itself"); sound_=Theirs; }
+}
 // A button of the car, as the second device in info() describes it: its number, then none. After another source had
 // the car's sound, the phone gets it back first, and then a play that is not a pause.
 static void buttons() {
     const unsigned to=__atomic_load_n(&shared::area->keys,__ATOMIC_ACQUIRE);
+    if(shared::area && __atomic_load_n(&shared::area->keepCarAudio,__ATOMIC_ACQUIRE)) { keysDone=to; return; }
     if(to-keysDone>8) keysDone=to-8;
     while(keysDone!=to) {
         u8 k=(u8)shared::area->key[keysDone++%8]; const u8 none=0;
@@ -936,6 +967,7 @@ static void begin(check::Status &s,bool tile=false) {
     events.line=None;
     screen[0].pictures=&s.main; screen[0].w=&s.mainWidth; screen[0].h=&s.mainHeight;
     screen[1].pictures=&s.map; screen[1].w=&s.mapWidth; screen[1].h=&s.mapHeight; screen[1].map=true;
+    infoCarAudio=false;
     makeMac();
 }
 static void step(unsigned ms) {
@@ -964,7 +996,7 @@ static void step(unsigned ms) {
         sounds[0].speak(door[Sound]);
         unsigned *want[2]={&shared::area->wantMain,&wantMap};
         for(unsigned i=0;i<2;i++) if(screen[i].line!=None && *want[i] && t-keyAt[i]>1000) { *want[i]=0; keyAt[i]=t; wholePicture(i?MapId:MainId); }
-    } else { if(resize.pending || resize.early) resize.reset(shared::Unknown); fingersDone=shared::area->fingers; keysDone=shared::area->keys; talksDone=shared::talks; takenSeen=shared::area->taken; returnedSeen=shared::area->returned; sound_=Theirs; }
+    } else { if(resize.pending || resize.early) resize.reset(shared::Unknown); fingersDone=shared::area->fingers; keysDone=shared::area->keys; talksDone=shared::talks; takenSeen=shared::area->taken; returnedSeen=shared::area->returned; keepSeen=infoCarAudio ? 1u : 0u; sound_=infoCarAudio ? Taken : Theirs; wantTake=false; }
     // A cable that is pulled out says nothing. The phone answers for the clock every second.
     if(owner && (events.stuck || t-heard>5000)) { ihu_log(L"[session] the phone %s",events.stuck ? L"does not read any more" : L"is silent"); owner->end(); }
     for(Line &l:lines) if(l.line!=None && &l!=owner && t-l.heardAt>30000) { ihu_log(L"[control] an idle line is closed"); l.end(); }

@@ -63,13 +63,14 @@ static void assistant(unsigned press) {
     if(!talking && (press==1 || (talkAt && t-talkAt>=Long && t-talkAt<20000))) { talking=true; shared::speak(2); }
     if(press==2) { if(talking) shared::speak(3); talking=false; talkAt=0; }
 }
+static bool carAudio() { return shared::area && __atomic_load_n(&shared::area->keepCarAudio,__ATOMIC_ACQUIRE)!=0; }
 static void button(unsigned kind,unsigned press) {
     // 3 play or pause, 4 next, 5 previous, as shared::press has them
     const unsigned key=kind==0 ? 4 : kind==1 ? 5 : kind==2 ? 3 : 0;
     if(told++<100) ihu_log(L"[wheel] button %u, %s",kind,press==0 ? L"down" : press==1 ? L"held" : L"up");
     if(press>2) return;
     if(kind==Assistant) { assistant(press); return; }
-    if(!key) return;
+    if(!key || carAudio()) return;
     const unsigned t=GetTickCount();
     // The end of the press that was told already? While it is held that is said again and again.
     const bool same=held==kind && t-heldAt<Tap;
@@ -107,7 +108,7 @@ static void step() {
         ihu_log(L"[wheel] CarPlay was chosen, way %u",c.function);
         if(c.function==Icon) reopen::door=GetTickCount()|1;
         if(c.function==Chosen) reopen::chosen=GetTickCount()|1;
-        if(c.function==Chosen) shared::press(1);          // play, and never a pause
+        if(c.function==Chosen && !carAudio()) shared::press(1);          // play, and never a pause
     }
 }
 static void (*also)(bool here);                           // choice.h: another memory that is read along

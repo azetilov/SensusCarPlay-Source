@@ -13,10 +13,10 @@ static std::mutex m; static std::wstring said;
 void ihu_log(const wchar_t *f,...) { wchar_t b[300]; std::wstring s(f); for(size_t i;(i=s.find(L"%s"))!=s.npos;) s.replace(i,2,L"%ls"); va_list v; va_start(v,f); vswprintf(b,300,s.c_str(),v); va_end(v); std::lock_guard<std::mutex> l(m); said+=b; said+=L'\n'; wprintf(L"%ls\n",b); }
 DWORD GetLastError() { return 0; } BOOL CloseHandle(HANDLE) { return 1; }
 HANDLE CreateThread(void*,DWORD,DWORD(*f)(void*),void *a,DWORD,DWORD*) { std::thread(f,a).detach(); return (HANDLE)1; }
-using namespace voice; static std::atomic<bool> grant{true},grantInfo{true}; static std::atomic<int> asks,stops,infoAsks,opens[8];
+using namespace voice; static std::atomic<bool> grant{true},grantInfo{true}; static std::atomic<int> asks,stops,releases,infoAsks,opens[8];
 static void tell(int n,int a) { ((void(*)(void*,int))((void*const*)listener[0])[n])(0,a); }
 static void *it() { return (void*)1; } static unsigned char o_listen(void*,const void *p) { assert(p==listener); return 1; } static int o_prio(void*) { return 0; }
-static std::atomic<bool> stuck{false}; static unsigned char o_release(void*) { if(stuck) { stuck=false; grant=true; } return 1; } static unsigned char o_ask(void*) { ++asks; tell(4,grant); return 1; } static unsigned char o_stop(void*) { ++stops; return 1; } static unsigned char o_info(void*) { ++infoAsks; tell(1,grantInfo); return 1; } static unsigned char o_give(void*) { tell(2,0); return 1; }
+static std::atomic<bool> stuck{false}; static unsigned char o_release(void*) { ++releases; if(stuck) { stuck=false; grant=true; } return 1; } static unsigned char o_ask(void*) { ++asks; tell(4,grant); return 1; } static unsigned char o_stop(void*) { ++stops; return 1; } static unsigned char o_info(void*) { ++infoAsks; tell(1,grantInfo); return 1; } static unsigned char o_give(void*) { tell(2,0); return 1; }
 static std::atomic<int> micAsks,mic2Asks,micLoud{800}; static std::atomic<bool> wake; static unsigned char o_mic2(void*) { ++mic2Asks; if(wake) micLoud=1200; tell(7,1); return 1; } static unsigned char o_micgive2(void*) { tell(8,0); return 1; }
 static unsigned char o_mic(void*) { ++micAsks; tell(10,1); return 1; } static unsigned char o_micgive(void*) { tell(11,0); return 1; } static unsigned char o_dev(void*,int t,DWORD *d) { *d=10+t; return 1; } static unsigned char o_mute(void*,int on) { assert(!on); return 1; }
 static bool separate;
@@ -185,12 +185,16 @@ static void mediaCleanupTest() {
     assert(named_[0]==previous && opened_==1);
     fwprintf(stdout,L"Media cleanup fallback: OK\n"); fflush(stdout); _Exit(0);
 }
-static void separateTest(); static void lentTest(); static void mediaTest(); static void noticeTest(); static void endTest();
+static void separateTest(); static void lentTest(); static void mediaTest(); static void noticeTest(); static void endTest(); static void carAudioTest();
 int main(int n,char **v_) {
     if(n>1 && !strcmp(v_[1],"cleanup")) { cleanupTest(); return 0; }
     separate=n>1 && !strcmp(v_[1],"separate");
-    area=new shared::Area(); if(n>1 && !strcmp(v_[1],"end")) { radio=true; area->borrowed=lent::Phone; area->soundError=2; } std::thread(player).detach(); std::thread(recorder).detach(); begin(); while(!area->soundReady) Sleep(10);
+    area=new shared::Area();
+    if(n>1 && !strcmp(v_[1],"end")) { radio=true; area->borrowed=lent::Phone; area->soundError=2; }
+    if(n>1 && !strcmp(v_[1],"car")) __atomic_store_n(&area->keepCarAudio,1u,__ATOMIC_RELEASE);
+    std::thread(player).detach(); std::thread(recorder).detach(); begin(); while(!area->soundReady) Sleep(10);
     if(separate) separateTest();
+    if(n>1 && !strcmp(v_[1],"car")) carAudioTest();
     if(n>1 && !strcmp(v_[1],"media")) mediaTest();
     if(n>1 && !strcmp(v_[1],"media-cleanup")) mediaCleanupTest();
     if(n>1 && !strcmp(v_[1],"notice")) noticeTest();
@@ -396,4 +400,87 @@ static void endTest() {
     // A button does not wait
     broken=true; tell(6,0); again=1; stereo(4500); assert(area->soundError==2); broken=false; again=1; assert(sides() && !area->soundError);
     fwprintf(stdout,L"OK\n"); fflush(stdout); _Exit(0);
+}
+// Sixth run (voice car): keeping the car's own audio (FM/DAB radio or another Bluetooth phone).
+static void carAudioTest() {
+    area->status.run=100; area->status.session=1; area->status.now=1;
+    radio=true; lent::looked=false; grant=false; area->routed=1; area->source=0x10211;
+    auto said_=[&] { std::lock_guard<std::mutex> l(::m); return lentTo; };
+    auto clear_=[&] { std::lock_guard<std::mutex> l(::m); lentTo.clear(); levels.clear(); };
+    auto end=[&] { area->sound[0].on=0; area->sound[0].call=0; Sleep(700); };
+    // 1. Phone music is ignored completely: never asks for Entertainment, never borrows via lent.h or Compress Audio Output, and drains cleanly.
+    const int out0=named_[0],out1=named_[1];
+    open(0,1,44100,2); feed(0,600,400,10000); Sleep(60);
+    assert(asks==0 && !ours && opens[4]==0 && named_[0]==out0 && named_[1]==out1 && said_().empty() && waiting(0)==0);
+    // 2a. Navigation guidance (stream 101) ducks the car via playNotice() (RG Output2 + lent::Notice 0x13) while background phone music arrives, with zero music bleed.
+    clear_(); area->duckMs=250; area->duckTo=-14; area->duck=GetTickCount()|1;
+    open(1,3,44100,2);
+    std::thread bg1([&]{ feed(0,1000,400,10000); });
+    feed(1,600,1000,9000); size_t a=mark(); feed(1,400,1000,9000);
+    bg1.join();
+    auto v=since(a);
+    wprintf(L"notice over car audio: voice %.0f, music bleed %.0f, output %d, lent '%s'\n",power(v,1000,0),power(v,400,0),opened_.load(),said_().c_str());
+    assert(asks==0 && !ours && infoAsks==0 && opened_==3 && said_()=="1:13 " && power(v,1000,0)>4000 && power(v,400,0)<500);
+    area->duck=0; area->sound[1].on=0; area->sound[0].on=0; Sleep(1300);
+    { std::lock_guard<std::mutex> l(::m); assert(lentTo=="1:13 0:13 " && levels=="250:-14 250:0 "); }
+    assert(restoreCount==1);
+    // 2b. When Notice is refused, guidance falls back to Infotainment (type 3), still with zero music bleed.
+    clear_(); refuses=1; grantInfo=true;
+    open(0,1,44100,2); open(1,3,44100,2);
+    std::thread bg2([&]{ feed(0,900,400,10000); });
+    a=mark(); feed(1,900,1000,9000);
+    bg2.join();
+    v=since(a);
+    wprintf(L"fallback guidance over car audio: voice %.0f, music bleed %.0f, infoAsks %d\n",power(v,1000,0),power(v,400,0),infoAsks.load());
+    assert(asks==0 && !ours && infoAsks>=1 && opens[3]==1 && power(v,1000,0)>4500 && power(v,400,0)<500);
+    area->sound[1].on=0; area->sound[0].on=0; Sleep(2200); assert(!infoOurs);
+    refuses=0; ++area->status.session; clear_();
+    // 3. Siri (speech) borrows temporarily via lent.h and hands audio back when done.
+    open(0,2,24000,1); feed(0,900,500,8000); a=mark(); feed(0,500,500,8000); v=since(a);
+    wprintf(L"siri in car audio mode %.0f, lent '%s'\n",power(v,500,0),said_().c_str());
+    assert(said_()=="1:12 " && power(v,500,0)>6000 && asks==0 && !ours); end(); assert(said_()=="1:12 0:12 ");
+    // 4. Phone call borrows via lent.h (Phone / Voice Output) and returns cleanly when done.
+    open(0,2,24000,1); area->sound[0].call=1; __atomic_add_fetch(&area->sound[0].turn,1,__ATOMIC_RELEASE);
+    feed(0,900,500,8000); a=mark(); feed(0,500,500,8000); v=since(a);
+    wprintf(L"call in car audio mode %.0f, lent '%s'\n",power(v,2000,0),said_().c_str());
+    assert(said_()=="1:12 0:12 1:11 " && power(v,2000,0)>6000 && asks==0 && !ours); end(); assert(said_()=="1:12 0:12 1:11 0:11 ");
+    // 5. Button wake (again=1) does NOT steal audio while keepCarAudio is on.
+    grant=true; open(0,1,44100,2); again=1; feed(0,400,400,10000); assert(asks==0 && !ours);
+    // 6a. Switching keepCarAudio 1 -> 0 while car is on BT (0x57) with grant=false (AudioPriority=1) asks route.h for 0x5d and plays on Compress Audio Output.
+    const unsigned takenMedia=area->taken,regainBefore=area->regain;
+    grant=false; area->source=0x10257;
+    __atomic_store_n(&area->keepCarAudio,0u,__ATOMIC_RELEASE);
+    feed(0,300,400,10000);
+    assert(area->regain==regainBefore+1);
+    area->source=0x1015d;
+    feed(0,700,400,10000); a=mark(); feed(0,500,400,10000); v=since(a);
+    wprintf(L"switched to CarPlay media %.0f, output %d\n",power(v,400,0),opened_.load());
+    assert(opened_==0 && power(v,400,0)>7000 && area->taken==takenMedia && asks==0);
+    // 6b. After a source bounce to BT (0x57) stops playLent(), pressing Play (again=1) recovers Compress Audio Output even when grant=false (AudioPriority=1).
+    area->source=0x10257; feed(0,400,400,10000);
+    assert(area->taken==takenMedia+1);
+    const unsigned regainBounce=area->regain;
+    again=1; feed(0,300,400,10000);
+    assert(area->regain==regainBounce+1);
+    area->source=0x1015d;
+    feed(0,700,400,10000); a=mark(); feed(0,500,400,10000); v=since(a);
+    wprintf(L"recovered CarPlay media after bounce %.0f, output %d\n",power(v,400,0),opened_.load());
+    assert(opened_==0 && power(v,400,0)>7000 && asks==0);
+    // 6c. Switching keepCarAudio 0 -> 1 mid-song on Compress Audio Output stops cleanly without incrementing taken.
+    const unsigned takenAfterBounce=area->taken;
+    __atomic_store_n(&area->keepCarAudio,1u,__ATOMIC_RELEASE);
+    feed(0,400,400,10000); Sleep(60);
+    assert(area->taken==takenAfterBounce && waiting(0)==0);
+    // 6d. Switching keepCarAudio 1 -> 0 on the Entertainment path (routed=0, grant=true) acquires main output, and 0 -> 1 releases cleanly without incrementing taken.
+    area->routed=0; grant=true;
+    __atomic_store_n(&area->keepCarAudio,0u,__ATOMIC_RELEASE);
+    feed(0,900,400,10000); a=mark(); feed(0,500,400,10000); v=since(a);
+    wprintf(L"switched to CarPlay Entertainment %.0f, ours %d\n",power(v,400,0),ours);
+    assert(ours && power(v,400,0)>7000);
+    const int stopBefore=stops,relBefore=releases; const unsigned takenBefore=area->taken;
+    __atomic_store_n(&area->keepCarAudio,1u,__ATOMIC_RELEASE);
+    feed(0,400,400,10000);
+    assert(!ours && stops>stopBefore && releases>relBefore && area->taken==takenBefore);
+    const int asksAfter=asks; feed(0,400,400,10000); assert(asks==asksAfter && !ours);
+    area->sound[0].on=0; area->micRate=0; Sleep(150); fwprintf(stdout,L"OK\n"); fflush(stdout); _Exit(0);
 }

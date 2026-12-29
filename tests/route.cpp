@@ -2,7 +2,7 @@
 #include <ihu/ihu.h>
 namespace quiet { static volatile unsigned source; static volatile int wanted; }
 namespace session { static volatile unsigned played; }
-namespace shared { struct Area { unsigned routed,asked,regain; }; static Area *area=new Area(); }
+namespace shared { struct Area { unsigned routed,asked,regain,keepCarAudio; }; static Area *area=new Area(); }
 #include "../src/route.h"
 static unsigned clock_=1000; static std::string said; static std::vector<std::string> sent; static bool there=true,agrees=true; static int joined; static void (*tick)();
 DWORD GetTickCount() { return clock_; } void Sleep(DWORD ms) { clock_+=ms; if(tick) tick(); } DWORD GetLastError() { return 0; } HANDLE LoadLibraryW(const wchar_t*) { return (HANDLE)1; }
@@ -29,6 +29,13 @@ int main() {
     // The radio does not agree, or nobody listens: after two times it is left alone
 // The radio gave the sound to our own window: asked back, and what played before the phone is still what comes after it
     quiet::source=0x10211; go({{100,play},{1000,[] { quiet::source=0x10292; ++shared::area->regain; }},{2000,[] { assert(quiet::source==0x1015d); ++shared::area->regain; }},{3000,[] { quiet::wanted=0; }},{7000,stop}}); assert(all()=="5d 5d 11 "); quiet::wanted=1; quiet::source=0x10213;
+    // Car audio mode: never asks for CarPlay as source (while keeping routed accurate to avoid toggle races),
+    // restores the previous source if toggled on mid-session, and switches back cleanly on 1 -> 0.
+    quiet::wanted=1; quiet::source=0x10211; shared::area->keepCarAudio=1; go({{100,play},{500,[] { assert(shared::area->routed); ++shared::area->regain; }},{1000,stop}}); assert(sent.empty() && quiet::source==0x10211);
+    shared::area->keepCarAudio=0; go({{100,play},{1000,[] { assert(quiet::source==0x1015d); shared::area->keepCarAudio=1; }},{2000,[] { assert(quiet::source==0x10211 && shared::area->routed); route::over=1; }}}); assert(all()=="5d 11 ");
+    // Toggling Car audio 1 -> 0 with regain or played switches from BT (0x57) to CarPlay (0x5d) and remembers 0x57 to restore.
+    quiet::source=0x10257; shared::area->keepCarAudio=1; go({{100,[] { shared::area->keepCarAudio=0; ++shared::area->regain; }},{1000,[] { assert(quiet::source==0x1015d); shared::area->keepCarAudio=1; }},{2000,[] { assert(quiet::source==0x10257); route::over=1; }}}); assert(all()=="5d 57 ");
+    shared::area->keepCarAudio=0; quiet::source=0x10213;
     agrees=false; go({{100,play},{6000,play},{12000,[] { assert(!shared::area->routed); ++session::played; }},{18000,stop}}); assert(all()=="5d 5d " && quiet::source==0x10213);
     there=false; go({{100,play},{6000,play},{12000,play},{18000,stop}}); assert(sent.empty()); puts(said.c_str()); puts("OK");
 }

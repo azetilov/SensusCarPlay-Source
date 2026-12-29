@@ -1,7 +1,7 @@
 // src/wheel.h and src/present.h against a pretended radio, which calls its own CarPlay as the real one does.
 #include <ihu/ihu.h>
 namespace quiet { static volatile int wanted,named; static volatile unsigned turn,titles,source; static volatile bool calm,silent; }
-namespace shared { static struct { unsigned allowed,window,opened,reloaded,seen,wantFull,letting; } room_, *area=&room_; static std::vector<unsigned> pressed; static void press(unsigned v) { pressed.push_back(v); } static std::vector<unsigned> spoken; static void speak(unsigned v) { spoken.push_back(v); } }
+namespace shared { static struct { unsigned allowed,window,opened,reloaded,seen,wantFull,letting,keepCarAudio; } room_, *area=&room_; static std::vector<unsigned> pressed; static void press(unsigned v) { pressed.push_back(v); } static std::vector<unsigned> spoken; static void speak(unsigned v) { spoken.push_back(v); } }
 #include "../src/wheel.h"
 #include "../src/present.h"
 static unsigned events[0x40010]; static int locks,rings; static bool free_=true,events_;
@@ -121,6 +121,10 @@ int main() {
     { using namespace release; begin(L"\\x\\"); assert(!gone && fileName==L"\\x\\bluetooth-off"); step(true); back(); assert(hear()==""); asked=1; step(false); assert(hear()==""); step(true); step(true); assert(file_ && gone && shared::area->letting); { const std::string s=hear(); if(s.empty()) puts(said.c_str()); assert(s=="tBT " || (puts(s.c_str()),0)); }
       gone=false; begin(L"\\x\\"); assert(gone); back(); assert(!gone && !file_ && !asked && !shared::area->letting); assert(hear()=="tBT "); back(); assert(hear()=="");
       assert(said.find("requestBTDeactive")<said.find("requestBTActive")); }
+    // Car audio mode: media keys stay with the car, Siri on the wheel still works, and car Bluetooth is never deactivated (and restored if already deactivated)
+    p.clear(); shared::spoken.clear(); shared::area->keepCarAudio=1; ask(2,{0,0}); ask(2,{0,2}); ask(2,{2,0}); ask(2,{2,2}); assert(p.empty());
+    ask(2,{5,0}); clock_+=800; ask(2,{5,1}); ask(2,{5,2}); assert(shared::spoken==V({2,3})); shared::area->keepCarAudio=0;
+    { using namespace release; asked=1; step(true,true); assert(!gone && !file_ && hear()==""); step(true,false); assert(gone && file_); assert(hear()=="tBT "); step(true,true); assert(!gone && !file_ && hear()=="tBT "); asked=0; }
     // The lock is not to be had, or it is full: left alone
     free_=false; rings=0; tiles::step(true,true,true); assert(!rings && !events[2]); free_=true; events[2]=0x40000-8; tiles::play(tiles::Pauses); assert(!rings && events[2]==0x40000-8); events[2]=0;
     has=false; present::over=0; present::wanted=1; tick=0; assert(present::run(0)==1); puts(said.c_str()); puts("OK");

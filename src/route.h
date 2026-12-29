@@ -49,14 +49,22 @@ static void back() {
     if(before && number()==CarPlay && ask(before)) reached(before,1500);
     before=0;
 }
+static bool carAudio() { return shared::area && __atomic_load_n(&shared::area->keepCarAudio,__ATOMIC_ACQUIRE)!=0; }
 static DWORD run(void*) {
     unsigned seen=session::played,failed=0,gone=0,again=shared::area->regain;
     if(!library()) return 1;
     while(!over) {
         Sleep(50);
-        // Without knowing what plays nothing is asked for.
+        // Without knowing what plays nothing is asked for. Keep routed updated in Car audio mode too so
+        // toggling back to CarPlay audio never races voice.h seeing routed==0.
         __atomic_store_n(&shared::area->routed,quiet::source && failed<2 ? 1u : 0u,__ATOMIC_RELEASE);
-        const unsigned now=session::played;
+        const unsigned now=session::played,back_=__atomic_load_n(&shared::area->regain,__ATOMIC_ACQUIRE);
+        if(carAudio()) {
+            seen=now; again=back_;
+            if(before) back();
+            gone=0;
+            continue;
+        }
         if(seen!=now) {
             seen=now;
             if(quiet::source && failed<2 && number()!=CarPlay) {
@@ -66,10 +74,13 @@ static DWORD run(void*) {
             }
         }
         // The radio has given the sound away while it opened our app: that was not the driver (voice.h)
-        const unsigned back_=__atomic_load_n(&shared::area->regain,__ATOMIC_ACQUIRE);
         if(again!=back_) {
             again=back_;
-            if(quiet::source && failed<2 && number()!=CarPlay) { __atomic_store_n(&shared::area->asked,GetTickCount()|1,__ATOMIC_RELEASE); if(ask(CarPlay)) reached(CarPlay,Patience); }
+            if(quiet::source && failed<2 && number()!=CarPlay) {
+                const unsigned old=number();
+                __atomic_store_n(&shared::area->asked,GetTickCount()|1,__ATOMIC_RELEASE);
+                if(ask(CarPlay) && reached(CarPlay,Patience) && !before && old!=0x92) before=old;
+            }
         }
         // The radio may go back on its own when the phone is unplugged: a moment for that.
         if(quiet::wanted || !before) gone=0;

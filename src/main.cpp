@@ -159,6 +159,7 @@ public:
     const int code=k->key(),key=code==0x01000080 || code==0x01000085 || code==0x01000086 ? 3 : code==0x01000083 ? 4 : code==0x01000082 ? 5 : 0;
     if(keysLogged++<200) ihu_log(L"[host] key %x %s",code,type==QEvent::KeyPress ? L"down" : L"up");
     if(!key) return false;
+    if(shared::area && __atomic_load_n(&shared::area->keepCarAudio,__ATOMIC_ACQUIRE)) return false;
     if(k->isAutoRepeat()) return true;
     const bool now=type==QEvent::KeyPress || pressed!=key;
     pressed=type==QEvent::KeyPress ? key : 0;
@@ -320,6 +321,15 @@ public:
   void tellOnly() { const int now=held(); if(now!=heldTold) { heldTold=now; set("held",now); } }
   void allow(bool yes) { if(shared::area) shared::area->allowed=yes; tellOnly(); }
   void showMap() { static const char *const names[]={"mapView","mapSide","mapEta","mapSize","mapZoom","mapSong"}; for(unsigned i=0;i<cluster::Count;i++) set(names[i],(int)cluster::now[i]); }
+  void setCarAudio(int on,bool save) {
+    const unsigned v=on ? 1u : 0u;
+    if(shared::area) __atomic_store_n(&shared::area->keepCarAudio,v,__ATOMIC_RELEASE);
+    set("keepCarAudio",(int)v);
+    if(!save) return;
+    const wchar_t *file=boot::in(g_base,L"car-audio");
+    if(v) boot::put(file,1); else DeleteFileW(file);
+    ihu_log(L"[host] sound mode: %s",v ? L"car audio (radio/BT)" : L"CarPlay audio");
+  }
   void showLibraries() { set("libraryDone",(int)libraries::done); set("libraryCount",(int)libraries::count); set("libraryKept",(int)libraries::kept); set("libraryCopying",(int)libraries::copying); set("libraries",(int)libraries::state); }
   void onProbe(int what) {
     if(what>=action::Touch) {
@@ -378,6 +388,7 @@ public:
       set("oldMusic",voice::old);
       return;
     }
+    if(what==action::EnableCarAudio || what==action::DisableCarAudio) { setCarAudio(what==action::EnableCarAudio,true); return; }
     if(what==action::SaveReport) { set("exported",saver::start() ? 4 : 3); return; }     // 4: it goes on
     if(what==action::Stop) { if(shared::area) shared::area->stop=1; return; }
     if(what==action::WirelessTest) {
@@ -427,7 +438,9 @@ public:
     voice::old=boot::there(boot::in(g_base,L"music-old")); set("oldMusic",voice::old);
     cluster::home=g_base; cluster::read(); showMap();
     hw::native::begin(g_base);
-    if(shared::open()) { startDecoder(); voice::begin(); }
+    const bool keep=boot::there(boot::in(g_base,L"car-audio"));
+    if(shared::open()) { setCarAudio(keep,false); startDecoder(); voice::begin(); }
+    else setCarAudio(keep,false);
     tellOnly();
     night::begin(g_base); set("theme",night::selected);
     readStatus();

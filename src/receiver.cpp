@@ -153,7 +153,7 @@ static int work(bool byRadio) {
     unsigned looked=begun,nowAt=0; only::Away away;
     status.magic=Magic; status.run=begun; status.step=StepStart;
     if(!shared::open()) status.problem=5;
-    else { shared::clear(); shared::hush(); shared::area->stop=shared::area->wantMain=shared::area->calls=shared::area->source=shared::area->routed=shared::area->asked=shared::area->opened=shared::area->reloaded=shared::area->allowed=0; shared::area->status=status; sock::four=shared::area->air.on!=0; }
+    else { shared::clear(); shared::hush(); shared::area->stop=shared::area->wantMain=shared::area->calls=shared::area->source=shared::area->routed=shared::area->asked=shared::area->opened=shared::area->reloaded=shared::area->allowed=0; shared::area->keepCarAudio=boot::there(boot::in(base,L"car-audio")) ? 1u : 0u; shared::area->status=status; sock::four=shared::area->air.on!=0; }
     if(sock::four) ihu_log(L"[receiver] without a cable");
     if(status.problem) ;
     else if(!sock::start()) status.problem=1;
@@ -204,7 +204,7 @@ static int work(bool byRadio) {
             __atomic_store_n(&finder::connection,connection,__ATOMIC_RELEASE);
             if(sock::four) { const unsigned far=shared::area->blue.step; status.shown=far>=2; status.phone=far>=3; status.asked=status.joined ? 200 : 0; }
             quiet::wanted=joined || status.now; quiet::shown=status.now; quiet::here=finder::stage || joined || status.now;
-            present::wanted=status.now; present::source=(quiet::source&255)==route::CarPlay; present::music=shared::area->sound[0].on && shared::area->sound[0].kind==1;
+            present::wanted=status.now; present::source=(quiet::source&255)==route::CarPlay; present::music=shared::area->sound[0].on && shared::area->sound[0].kind==1 && !__atomic_load_n(&shared::area->keepCarAudio,__ATOMIC_ACQUIRE);
             // The phone has come, and not only after a short break: with "Start with the car" the app is opened, if it is not.
             if(status.now) { if((!nowAt || t-nowAt>10000) && boot::wanted(base)) reopen::arrived=1; nowAt=t|1; }
             if(away.look(status.now,t)) shared::area->allowed=0;

@@ -35,7 +35,7 @@ class Actions:
 
 action = Actions()
 themes = (action.ThemeAuto, action.ThemeLight, action.ThemeDark)
-assert len(set(themes + (action.ShowSettings, action.HideSettings, action.EnableLiveTile, action.DisableLiveTile, action.EnableMapOnly, action.DisableMapOnly, action.ShowCarPlay))) == 10
+assert len(set(themes + (action.ShowSettings, action.HideSettings, action.EnableLiveTile, action.DisableLiveTile, action.EnableMapOnly, action.DisableMapOnly, action.ShowCarPlay, action.EnableCarAudio, action.DisableCarAudio))) == 12
 good = dict(running=2, ms=70000, step=6, problem=0, wall=1, shownToPhone=1, phone=1, asked=200, joined=2, paired=1, verified=1, chip=1, session=1, offers=1, live=1,
             mainPictures=1234, mainWidth=748, mainHeight=856, mapPictures=456, mapWidth=640, mapHeight=480, exported=1, now=0, playing=0, mainError=0, mapDecoder=0, mapDrawn=450, mapDisplay=0, soundKind=1, sounded=99, soundError=0)
 states = {
@@ -119,6 +119,14 @@ for full, box in ((1, (10, 56, 748, 856)), (0, (10, 200, 748, 397))):
                 calls.clear(); press('switch'); assert calls == [action.DisableAutoStart if on else action.EnableAutoStart], calls
                 if name == 'start': view.grabWindow().save(str(base/f'out/settings-{on}{bad}.png'))
             root.setProperty('autoFailed', 0)
+            for keep in (0, 1):
+                root.setProperty('keepCarAudio', keep); QTest.qWait(20)
+                calls.clear(); press('audioMode0'); press('audioMode1'); assert calls == [action.DisableCarAudio, action.EnableCarAudio], calls
+                for k in (0, 1):
+                    b = find(root, f'audioMode{k}')
+                    assert (b.property('color').name() == '#076bdf') == (keep == k)
+                    assert b.childItems()[0].property('paintedWidth') < b.width()-8, k
+                if name == 'start' and keep: view.grabWindow().save(str(base/'out/settings-car-audio.png'))
             for chosen in (1, 0):
                 root.setProperty('mapOnly', chosen); QTest.qWait(20); calls.clear(); press('onlySwitch'); assert calls == [action.DisableMapOnly if chosen else action.EnableMapOnly], (name, calls)
                 if name == 'start' and chosen: view.grabWindow().copy(8, 56, 752, 856).save(str(base/'out/settings-only.png'))
@@ -130,7 +138,7 @@ for full, box in ((1, (10, 56, 748, 856)), (0, (10, 200, 748, 397))):
                     assert (segment.property('color').name() == '#076bdf') == (k == j)
                     assert segment.childItems()[0].property('paintedWidth') < segment.width()-8
             for enabled in (0, 1):
-                root.setProperty('resizeEnabled', enabled)
+                root.setProperty('resizeEnabled', enabled); QTest.qWait(20)
                 calls.clear(); press('resizeSwitch')
                 if name == 'start' and enabled: view.grabWindow().copy(8, 56, 752, 856).save(str(base/'out/settings-live.png'))      # docs/live-tile-setting.png
                 assert calls == ([] if state.get('running') == 1 else [action.DisableLiveTile if enabled else action.EnableLiveTile]), (name, calls)
@@ -157,6 +165,10 @@ for full, box in ((1, (10, 56, 748, 856)), (0, (10, 200, 748, 397))):
             for key, value in dict(mapView=0, mapSide=0, mapEta=1, mapSize=0, mapZoom=10).items(): root.setProperty(key, value)
             QTest.qWait(20); calls.clear(); press('zoom1'); assert not calls; root.setProperty('mapZoom', 5)
             press('tab1'); assert root.property('page') == 2; press('tab0'); assert root.property('page') == 1; press('tab1'); QTest.qWait(20)
+            if state.get('sounded'):
+                assert find(root, 'row6').property('text') in ('car audio', 'speech over car'), find(root, 'row6').property('text')
+                if name == 'good': assert view.grabWindow().save(str(base/'out/good-car-audio-test.png'))
+            root.setProperty('keepCarAudio', 0); QTest.qWait(20)
             view.grabWindow().save(str(base/f'out/{name}-test.png')); calls.clear()
             press('button0'); press('button1')
             assert calls == {'start': [action.Connect], 'plug': [action.Stop], 'call': [action.Stop], 'good': [action.Connect, action.SaveReport], 'bad': [action.Connect, action.SaveReport]}[name], (name, calls)

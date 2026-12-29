@@ -21,14 +21,16 @@ static void begin(const wchar_t *folder) {
     gone=marked();
     if(gone) ihu_log(L"[release] the car's Bluetooth was not given back the last time");
 }
-static void back() {
+static void back(bool keepAsked=false) {
+    if(!keepAsked) asked=0;
     if(!gone || !tiles::ready()) return;
     if(!tiles::post(L"requestBTActive",0,tiles::Nothing)) return;
-    gone=false; asked=0; shared::area->letting=0;
+    gone=false; shared::area->letting=0;
     DeleteFileW(mark);
 }
-// here: a session is on
-static void step(bool here) {
+// here: a session is on; keepCar: keep the car's Bluetooth active for another phone (Car audio mode)
+static void step(bool here,bool keepCar=false) {
+    if(keepCar) { if(gone) back(true); return; }
     if(!here || !asked || gone || !tiles::ready()) return;
     // First the mark: without it nothing would give it back after a crash.
     HANDLE h=CreateFileW(mark,GENERIC_WRITE,0,0,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,0);

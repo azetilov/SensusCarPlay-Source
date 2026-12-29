@@ -29,9 +29,10 @@ struct Prompt {
         const shared::Area &a=*shared::area;
         const shared::Sound &m=a.sound[0];
         const unsigned latest=__atomic_load_n(&a.duck,__ATOMIC_ACQUIRE);
+        const bool keepCar=__atomic_load_n(&a.keepCarAudio,__ATOMIC_ACQUIRE)!=0;
         return a.status.now && !a.stop && a.status.run==run && a.status.session==session &&
             source && a.source==source && m.turn==turn && a.sound[1].turn==voice &&
-            !a.micRate && (!m.on || (m.kind==1 && !m.call && (source&255)==0x5d)) &&
+            !a.micRate && (!m.on || (m.kind==1 && !m.call && ((source&255)==0x5d || keepCar))) &&
             (!latest || latest==duck);
     }
 };

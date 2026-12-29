@@ -12,7 +12,7 @@ and asks it for two screens:
   connection and a button for the full screen.
 * **Driver display:** a map of its own, 640 × 480, without flicker. It stays there when the centre screen shows something else. The phone
   decides what it draws: Apple Maps and Google Maps both bring the map with the route information.
-* **Sound:** music and Siri over the car's loudspeakers, with the car's microphone.
+* **Sound:** music and Siri over the car's loudspeakers, with the car's microphone — or **Car audio (radio / BT)** mode in Settings to keep FM/DAB radio or another Bluetooth phone playing while navigation alerts, Siri and calls play over it.
 * **Nothing permanent:** no file or setting of the car is changed. What is changed in memory is put back at the end, and is gone after a restart.
 * **A report** of what happened, which can be saved to a USB stick, without names, addresses or keys.
 

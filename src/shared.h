@@ -32,7 +32,7 @@ struct Area {
     unsigned keys,key[8];                                // the car's buttons for the phone, put like the fingers: 3 play or pause, 4 next, 5 previous
     check::Status status;
     Sound sound[2];                                      // the main one, and directions
-    unsigned soundReady,soundError,source,taken,returned,gaps,cuts;      // source: what the car plays, as its own CarPlay is told (quiet.h). taken: how often another source took the car's sound away; returned: how often it came back on its own
+    unsigned soundReady,soundError,source,taken,returned,gaps,cuts,keepCarAudio;      // source: what the car plays, as its own CarPlay is told (quiet.h). taken/returned: car's sound lost or back. keepCarAudio: 1 keep radio/BT audio, play nav/Siri/calls over it
     unsigned duck;                                       // since when the phone wants its music softer for a voice, 0: it does not (session.h)
     unsigned duckMs; int duckTo;                         // how fast, and to how many decibels, 1: not said
     unsigned routed,asked;                               // route.h: the radio can be asked for CarPlay as its source; when it was, 0 never
@@ -71,7 +71,7 @@ static bool open() {
     auto create=lib ? (HANDLE(*)(HANDLE,void*,DWORD,DWORD,DWORD,const wchar_t*))GetProcAddressW(lib,L"CreateFileMappingW") : 0;
     auto map=lib ? (void*(*)(HANDLE,DWORD,DWORD,DWORD,DWORD))GetProcAddressW(lib,L"MapViewOfFile") : 0;
     if(!create || !map) return false;
-    HANDLE h=create(INVALID_HANDLE_VALUE,0,4,0,sizeof(Area),L"SensusCarPlayArea32");
+    HANDLE h=create(INVALID_HANDLE_VALUE,0,4,0,sizeof(Area),L"SensusCarPlayArea33");
     if(h && h!=INVALID_HANDLE_VALUE) area=(Area*)map(h,6,0,0,sizeof(Area));
     if(!area) ihu_log(L"[shared] no memory, error %u",GetLastError());
     return area!=0;

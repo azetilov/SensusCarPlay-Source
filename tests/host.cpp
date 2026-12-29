@@ -40,6 +40,7 @@ int main(int,char **a) {
     sock::four=getenv("FOUR")!=0;
     if(!pairing::begin() || !session::openDoors()) return 2;
     shared::area=new shared::Area(); shared::clear();
+    if(getenv("CAR_AUDIO")) shared::area->keepCarAudio=1;
     session::begin(s,getenv("LIVE_TILE")!=0);
     const bool early=getenv("LIVE_TILE") && std::string(getenv("LIVE_TILE"))=="early";
     shared::area->place=shared::Whole;
@@ -49,6 +50,7 @@ int main(int,char **a) {
     const unsigned begun=GetTickCount();
     while(GetTickCount()-begun<(unsigned)atoi(a[2])*1000) {
         session::step(20);
+        if(FILE *f=fopen((dir+"/car-audio").c_str(),"r")) { int c=fgetc(f); fclose(f); remove((dir+"/car-audio").c_str()); __atomic_store_n(&shared::area->keepCarAudio,c=='1'?1u:0u,__ATOMIC_RELEASE); }
         if(s.map && !moved) {
             if(chosen) shared::area->theme=shared::Dark;  // night falls with both pictures running
             shared::area->place=shared::Tile; moved=true;
@@ -69,6 +71,7 @@ int main(int,char **a) {
     session::finish();
     if(session::contact[0].down || session::contact[1].down) { puts("a finger stays down"); return 3; }
     std::ofstream(dir+"/sound",std::ios::binary).write((const char*)shared::area->sound[0].data,7680);
+    std::ofstream(dir+"/alt-sound",std::ios::binary).write((const char*)shared::area->sound[1].data,2048);
     // What the two decoders would be given
     { std::ofstream o(dir+"/map.h264",std::ios::binary); unsigned n; while(const u8 *p=session::flow.peek(n)) { o.write((const char*)p,n); session::flow.pop(); } }
     { std::ofstream o(dir+"/main.h264",std::ios::binary); static u8 work[projection::LiveInput::Room+projection::Queue::Capacity]; static projection::LiveInput in(work); in.attach(shared::area);

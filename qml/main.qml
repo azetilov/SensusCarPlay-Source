@@ -51,6 +51,7 @@ Item {
     property int mapDisplay: 0
     property int soundKind: 0
     property int sounded: 0
+    property int keepCarAudio: 0
     property int soundError: 0
     property int wiped: 0
     property int sure: 0
@@ -109,7 +110,7 @@ Item {
         row("Connection to us", joined, false, "yes", ""),
         row("Pairing", verified===1, verified===2 || paired===2, "done", "rejected"),
         row("Apple authorisation", chip>0 && chip<65536, chip>=65536, "signed", "chip did not sign"),
-        row("Sound", sounded, false, soundKind===1 ? "music" : soundKind===2 ? "speech" : "received", ""),
+        row("Sound", sounded, false, keepCarAudio ? (soundKind===2 ? "speech over car" : "car audio") : (soundKind===1 ? "music" : soundKind===2 ? "speech" : "received"), ""),
         row("Centre picture", mainPictures && !mainError, mainError, mainWidth+" × "+mainHeight+"   •   "+mainPictures, "error "+mainError),
         row("Driver display map", mapDrawn && !mapDecoder && !mapDisplay, mapDecoder || mapDisplay, "drawn   •   "+mapDrawn, mapDisplay ? "display error "+mapDisplay : "decoder error "+(mapDecoder&65535))
     ]
@@ -281,7 +282,7 @@ Item {
                 Text {
                     font.pixelSize: 22; color: secondary
                     text: (blue===1 ? "Wireless" : "USB") + (now ? " connected" : running===1 || blue===1 ? " active" : " idle") +
-                          (autoStart ? "   •   Auto-start on" : "")
+                          (autoStart ? "   •   Auto-start on" : "") + (keepCarAudio ? "   •   Car audio" : "")
                 }
             }
         }
@@ -325,13 +326,35 @@ Item {
                 }
             }
             Rectangle {
-                objectName: "onlySwitch"
-                width: parent.width; height: 80; radius: 22; color: surface
+                id: musicRow
+                width: parent.width; height: 70; radius: 22; color: surface
                 enabled: libraries!==1; opacity: enabled ? 1 : 0.5
-                Text { x: 22; y: 10; font.pixelSize: 24; color: "white"; text: "Driver display only" }
-                Text { x: 22; y: 45; font.pixelSize: 19; color: secondary; text: "CarPlay stays off this screen until you ask for it" }
+                Text { x: 22; y: 9; font.pixelSize: 24; color: "white"; text: "Music source" }
+                Text { x: 22; y: 39; font.pixelSize: 18; color: secondary; text: "nav, Siri & calls still play" }
+                Repeater {
+                    model: 2
+                    Rectangle {
+                        objectName: "audioMode"+index
+                        width: 156; height: 54; radius: 16; y: 8
+                        x: parent.width-10-(2-index)*width-(1-index)*8
+                        color: keepCarAudio===index ? "#076bdf" : audioTap.pressed ? "#39393d" : "#2c2c30"
+                        Text {
+                            anchors.centerIn: parent; width: parent.width-16; horizontalAlignment: Text.AlignHCenter; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 14
+                            font.pixelSize: 23; font.bold: keepCarAudio===index; color: "white"
+                            text: index ? "Radio / BT" : "CarPlay"
+                        }
+                        MouseArea { id: audioTap; anchors.fill: parent; onClicked: root.probe(index ? Action.EnableCarAudio : Action.DisableCarAudio) }
+                    }
+                }
+            }
+            Rectangle {
+                objectName: "onlySwitch"
+                width: parent.width; height: 76; radius: 22; color: surface
+                enabled: libraries!==1; opacity: enabled ? 1 : 0.5
+                Text { x: 22; y: 8; font.pixelSize: 24; color: "white"; text: "Driver display only" }
+                Text { x: 22; y: 43; font.pixelSize: 19; color: secondary; text: "CarPlay stays off this screen until you ask for it" }
                 Rectangle {
-                    anchors.right: parent.right; anchors.rightMargin: 24; y: 12; width: 98; height: 56; radius: 28
+                    anchors.right: parent.right; anchors.rightMargin: 24; y: 10; width: 98; height: 56; radius: 28
                     color: mapOnly ? positive : "#525257"
                     Rectangle { x: mapOnly ? 46 : 4; y: 4; width: 48; height: 48; radius: 24; color: "white" }
                 }
@@ -343,11 +366,11 @@ Item {
                     property bool startup: index===1
                     property bool checked: startup ? !!autoStart : !!resizeEnabled
                     objectName: startup ? "switch" : "resizeSwitch"
-                    width: parent.width; height: 80; radius: 22; color: surface
+                    width: parent.width; height: 68; radius: 22; color: surface
                     enabled: libraries!==1 && (startup || (running!==1 && blue!==1)); opacity: enabled ? 1 : 0.5
                     Text { x: 22; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 24; color: "white"; text: startup ? "Start with the car (experimental)" : "Live CarPlay tile (experimental)" }
                     Rectangle {
-                        anchors.right: parent.right; anchors.rightMargin: 24; y: 12; width: 98; height: 56; radius: 28
+                        anchors.right: parent.right; anchors.rightMargin: 24; y: 6; width: 98; height: 56; radius: 28
                         color: checked ? positive : "#525257"
                         Rectangle { x: checked ? 46 : 4; y: 4; width: 48; height: 48; radius: 24; color: "white" }
                     }
@@ -370,7 +393,7 @@ Item {
         Text {
             visible: big && page===1
             objectName: "credits"
-            x: 54; anchors.bottom: parent.bottom; anchors.bottomMargin: 40; width: parent.width-108
+            x: 54; anchors.bottom: parent.bottom; anchors.bottomMargin: 32; width: parent.width-108
             wrapMode: Text.WordWrap; font.pixelSize: 20; color: secondary
             text: "SensusCarPlay "+root.version+"\nBased on LIVI by Lasse Heitgres (https://github.com/f-io/LIVI). GPL-3.0, no warranty."
         }

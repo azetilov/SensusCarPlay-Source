@@ -26,6 +26,9 @@ var ThemeAuto = 20;
 var ThemeLight = 21;
 var ThemeDark = 22;
 
+var EnableCarAudio = 26;
+var DisableCarAudio = 27;
+
 // Driver display settings follow cluster.h. The low four bits carry the choice.
 var DriverDisplay = 0x100;
 var MapView = DriverDisplay + 0*16;

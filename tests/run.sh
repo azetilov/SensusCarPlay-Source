@@ -15,7 +15,7 @@ bash tests/build-host.sh "$T"
 rm -f "$T/data/stop"
 names=(); ids=()
 run() { local n=$1; shift; perl -e 'alarm 60; exec @ARGV' "$@" > "$T/$n.out" 2>&1 & names+=("$n"); ids+=($!); }
-for n in voice plane quiet title under route wheel decoder bluetooth names dns reconnect full fourth choice home boot live cluster night; do run $n "$T/$n"; done
+for n in voice plane quiet title under route release wheel decoder bluetooth names dns reconnect full fourth choice home boot live cluster night; do run $n "$T/$n"; done
 run voice-lent "$T/voice" lent
 run voice-media "$T/voice" media
 run voice-media-cleanup "$T/voice" media-cleanup
@@ -23,6 +23,7 @@ run voice-cleanup "$T/voice" cleanup
 run voice-notice "$T/voice" notice
 run voice-separate "$T/voice" separate
 run voice-end "$T/voice" end
+run voice-car "$T/voice" car
 for way in programs yes no silent lost slow mend; do run receiver-$way "$T/receiver" $way; done
 run phone "$P" tests/phone.py "$T/host" "$T"
 run preview "$P" preview.py --test
@@ -36,6 +37,9 @@ finish() {
 for i in "${!ids[@]}"; do if wait "${ids[$i]}"; then echo "ok   ${names[$i]}"; else echo "BAD  ${names[$i]}: $T/${names[$i]}.out"; bad=1; fi; done
 names=(); ids=()
 }
+finish
+mkdir -p "$T/car/data"; cp "$T/data/cert.p7b" "$T/data/key.pem" "$T/car/data/"; rm -f "$T/car/data/stop" "$T/car/data/car-audio"
+run car-audio "$P" tests/car_audio.py "$T/host" "$T/car"
 finish
 # Over IPv4, as through the hotspot. One after the other: on this computer they would share the ports.
 run receiver-air "$T/receiver" air

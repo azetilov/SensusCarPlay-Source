@@ -80,7 +80,7 @@ static DWORD run(void*) {
             mend();
             introduce();
             tiles::step(true,source!=0,music!=0);
-            release::step(true);
+            release::step(true,shared::area && __atomic_load_n(&shared::area->keepCarAudio,__ATOMIC_ACQUIRE)!=0);
             home::step(shared::area->seen!=0);
         } else if(on) {
             // A short break in the connection is not news.

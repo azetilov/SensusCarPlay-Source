@@ -58,11 +58,13 @@ static bool callNew,lendNew,refused,busy,apartFailed;                     // bus
 static bool speaking(int ms) { return loudAt && (int)(GetTickCount()-loudAt)<ms; }
 static bool apart() { const Sound &s=area->sound[0]; return busy && s.call && s.on && !apartFailed; }
 static bool wanted;                                       // the phone plays, and the car's sound was not taken away
+static bool carAudio() { return area && __atomic_load_n(&area->keepCarAudio,__ATOMIC_ACQUIRE)!=0; }
 // Is this one for lent.h? A call always, everything else that is not music only when the car's sound is not ours:
 // the assistant over our music works without.
 // Music too when the radio can be asked for CarPlay as its source (route.h), or once the car has refused us its sound:
 // after the driver has chosen the radio it does so until it starts anew.
-static bool lendable() { const Sound &s=area->sound[0]; return lendNew && s.on && (s.kind!=1 || ((refused || area->routed) && wanted)) && (s.call || !ours) && lent::ready(); }
+// When keepCarAudio is set, music from the phone is never played over the car's own source.
+static bool lendable() { const Sound &s=area->sound[0]; return lendNew && s.on && (s.kind!=1 || (!carAudio() && (refused || area->routed) && wanted)) && (s.call || !ours) && lent::ready(); }
 // When something was last heard of the directions: their stream begins before the voice and stays after it.
 static unsigned voiceAt,voiceScanned,voiceTurn,voiceEnd; // voiceEnd: one past the last audible sample
 enum : int { VoiceEnd=400, DuckSilence=2000, DuckMost=20000 };
@@ -197,9 +199,12 @@ static bool closeOutput(HANDLE out,OutputBuffers &b,unsigned prepared,bool attem
 }
 static void look() {
     Sound &s=area->sound[0];
+    const bool keep=carAudio();
     if(s.turn!=turnSeen) {
-        loudAt=0; loudest=0; scanned=s.in; busy=apartFailed=false; callNew=s.call!=0; lendNew=true;
-        __atomic_store_n(&turnSeen,s.turn,__ATOMIC_RELEASE); wanted=true; ihu_log(L"[sound] the phone plays: kind %u, %u Hz, %u channels",s.kind,s.rate,s.channels); }
+        loudAt=0; loudest=0; scanned=s.in; busy=apartFailed=false; callNew=s.call!=0; lendNew=!keep || s.kind!=1;
+        __atomic_store_n(&turnSeen,s.turn,__ATOMIC_RELEASE); wanted=!keep;
+        ihu_log(L"[sound] the phone plays: kind %u, %u Hz, %u channels%s",s.kind,s.rate,s.channels,keep && s.kind==1 ? L" (ignored, car audio)" : L""); }
+    if(keep && s.kind==1) drop(0);
     scan(); scanVoice();
     if(!s.on && wanted) { wanted=false; if(s.kind==2) ihu_log(L"[talk] over; the loudest from the phone %u",loudest); ihu_log(L"[sound] the phone stops; gaps %u, cuts %u",area->gaps,area->cuts); }
 }
@@ -373,6 +378,7 @@ static bool playOn(int type) {
         look(); check();
         if(call) { if(!apart()) break; }
         else if(main) {
+            if(carAudio()) { wanted=false; break; }
             if(apart() || lendable()) break;
             // Its stream has ended long ago. Asking on every second would keep the radio quiet
             if(area->sound[0].on || voiceNow()) idle=GetTickCount();
@@ -380,11 +386,11 @@ static bool playOn(int type) {
             if(!ours) break;                              // asking now would take it back from whoever has just got it
             if(GetTickCount()-asked>1000) { ask(resources); asked=GetTickCount(); if(!ours) break; }
         } else {
-            if(ours || !infoOurs || wanted) break;
+            if(ours || !infoOurs || wanted || lendable()) break;
             if(waiting(1)>1) idle=GetTickCount();
             if(GetTickCount()-idle>1500) break;
         }
-        fill(samples[i],tries[k],streamsFor(main && !call && area->sound[0].kind==1 && d!=~0u,d));
+        fill(samples[i],tries[k],main || call ? streamsFor(main && !call && area->sound[0].kind==1 && d!=~0u,d) : DirectionsOnly);
         *flags&=~(DWORD)Done;
         attempted=true;
         if((e=wWrite(out,&header[i],sizeof(Header)))) { ihu_log(L"[sound] writing: %d",e); good=false; break; }
@@ -428,8 +434,8 @@ static volatile bool old;
 static bool mediaBad;
 static bool carPlays() { return (area->source&255)==0x5d; }
 static bool mediaReady(unsigned turn) {
-    if(old || mediaBad || !area->routed) return false;
-    for(const unsigned t=GetTickCount();!carPlays();Sleep(20)) { look(); if(since(GetTickCount(),t)>(int)SourceMost || turnSeen!=turn || !area->sound[0].on || !area->routed) return false; }
+    if(old || mediaBad || !area->routed || carAudio()) return false;
+    for(const unsigned t=GetTickCount();!carPlays();Sleep(20)) { look(); if(carAudio() || since(GetTickCount(),t)>(int)SourceMost || turnSeen!=turn || !area->sound[0].on || !area->routed) return false; }
     return true;
 }
 static bool playLent() {
@@ -437,6 +443,7 @@ static bool playLent() {
     Sound &s=area->sound[0];
     const unsigned turn=turnSeen,kind=s.call ? lent::Phone : s.kind==2 ? lent::Speech : lent::Other;
     lendNew=false;
+    if(s.kind==1 && carAudio()) { wanted=false; return true; }
     while(s.call && s.on && turnSeen==turn && !letGo()) { Sleep(20); look(); }
     if(s.kind==1) {
         const unsigned now=GetTickCount(),from=area->source&255;
@@ -482,6 +489,7 @@ next:
         if(!good) break;
         look();
         if(turnSeen!=turn) break;                         // the next one asks for itself
+        if(s.kind==1 && carAudio()) { wanted=false; break; }
         const unsigned now=GetTickCount();
         if(in!=s.in) { in=s.in; came=now; }
         if(!s.on) { if(!ended) ended=now|1; if(waiting(0)<2 || (int)(now-ended)>1000) break; }
@@ -513,7 +521,7 @@ next:
     if(!closed) good=false;
     part=Frames;
     // This output takes nothing: the other one, while the radio still holds back.
-    if((stuck || (!closed && !lost && wanted)) && second!=~0u && d!=second && turnSeen==turn && s.on) {
+    if((stuck || (!closed && !lost && wanted)) && !(s.kind==1 && carAudio()) && second!=~0u && d!=second && turnSeen==turn && s.on) {
         if(media) { media=false; mediaBad=true; if(!lent::start(kind)) return false; }
         d=second; k=0; out=0; ihu_log(L"[lent] the other output is tried"); goto next;
     }
@@ -558,18 +566,41 @@ static DWORD run(void*) {
     area->soundError=0;
     if(area->borrowed) lent::ready();                     // it is given back there
     unsigned failed=0,failedAt=0,streams=0,asks=0,askedAt=0,pressed=area->keys;
+    bool keepSeen=carAudio();
     __atomic_store_n(&area->soundReady,1u,__ATOMIC_RELEASE);
     for(;;) {
         Sleep(20);
+        const bool keep=carAudio();
+        if(keep!=keepSeen) {
+            keepSeen=keep; asks=0;
+            if(keep) {
+                wanted=false;
+                if(ours) { stopped(resources); if(give) give(resources); ours=0; }
+                if(area->sound[0].kind==1) drop(0);
+                ihu_log(L"[sound] keeping the car's sound");
+            } else {
+                if(area->sound[0].on) {
+                    wanted=true; lendNew=true;
+                    if(area->sound[0].kind==1 && area->routed && !carPlays()) askBack();
+                }
+                ihu_log(L"[sound] CarPlay sound enabled");
+            }
+        }
         const unsigned before=turnSeen;
         look();
         if(before!=turnSeen) asks=0;
+        if(pressed!=area->keys) { pressed=area->keys; if(!keep) again=1; }     // of the app or of the receiver (wheel.h)
+        if(again) {
+            again=0; asks=0; failed=0; area->soundError=0;
+            if(!keep && !wanted && area->sound[0].on) {
+                wanted=true; lendNew=true;
+                if(area->sound[0].kind==1 && area->routed && !carPlays()) askBack();
+            }
+        }
         // Taken or given back on its own while something short was played is no news for the phone.
-        if(lendable() && playLent()) continue;
+        if(lendable() && playLent()) { pressed=area->keys; continue; }
         check();
-        if(back) { back=0; if(ours) { __atomic_store_n(&area->returned,area->returned+1,__ATOMIC_RELEASE); ihu_log(L"[sound] the car's sound is back"); } }
-        if(pressed!=area->keys) { pressed=area->keys; again=1; }     // of the app or of the receiver (wheel.h)
-        if(again) { again=0; asks=0; failed=0; area->soundError=0; if(!wanted && area->sound[0].on) wanted=true; }
+        if(back) { back=0; if(ours && !keep) { __atomic_store_n(&area->returned,area->returned+1,__ATOMIC_RELEASE); ihu_log(L"[sound] the car's sound is back"); } }
         // The output may only have been busy: once more for a new stream, a button, or after a while
         if(failed>5) {
             if(area->soundError!=2) { area->soundError=2; failedAt=GetTickCount(); streams=turnSeen+area->sound[1].turn; ihu_log(L"[sound] the output does not work, it is left for a while"); }
@@ -577,13 +608,17 @@ static DWORD run(void*) {
             failed=0; area->soundError=0;
         }
         // Every second until each way was tried, then every 2 and every 5, for a minute: the phone plays, and nobody hears it.
-        if(wanted && !ours && asks<16 && (!asks || GetTickCount()-askedAt>(asks<4 ? 1000u : asks<8 ? 2000u : 5000u))) { request(++asks); askedAt=GetTickCount(); }
+        if(!keep && wanted && !ours && asks<16 && (!asks || GetTickCount()-askedAt>(asks<4 ? 1000u : asks<8 ? 2000u : 5000u))) { request(++asks); askedAt=GetTickCount(); }
         if(apart()) {
             const int t=another();
             if(!t || !playOn(t)) apartFailed=true;
-        } else if(ours && (wanted || waiting(1)>1)) {
+        } else if(ours && !keep && (wanted || waiting(1)>1)) {
             failed=playOn(4) ? 0 : failed+1;
-            if(!ours) { stopped(resources); if(wanted) { wanted=false; __atomic_store_n(&area->taken,area->taken+1,__ATOMIC_RELEASE); ihu_log(L"[sound] another source has the car's sound"); } }
+            if(carAudio()) {
+                if(ours) { stopped(resources); if(give) give(resources); ours=0; }
+                wanted=false;
+                if(area->sound[0].kind==1) drop(0);
+            } else if(!ours) { stopped(resources); if(wanted) { wanted=false; __atomic_store_n(&area->taken,area->taken+1,__ATOMIC_RELEASE); ihu_log(L"[sound] another source has the car's sound"); } }
         } else if(!ours && waiting(1)>1 && (wanted || !directions()) && askInfo) {
             const int r=askInfo(resources)&255; const bool got=wait(infoOurs,300);
             ihu_log(L"[sound] asked for the second output: %d, it is %s",r,got ? L"ours" : L"not ours");
