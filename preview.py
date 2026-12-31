@@ -235,15 +235,21 @@ assert [(c & 1023, c >> 10 & 1023) for c in calls] == [(853, 1)]*2 + [(0, 482)]*
 view.grabWindow().save(str(base/'out/header-live.png')); calls.clear()
 for key in ('tileVideo', 'playing'): root.setProperty(key, 0)
 QTest.qWait(20)
-# Whatever it says, the words stay above the button, all of it below the title, and the button where touches arrive
+# Whatever it says, the words stay above the buttons, all of it below the title, and the buttons where touches arrive
 for name, state in states.items():
     for key in good:
         root.setProperty(key, state.get(key, 0))
     QTest.qWait(20)
-    words, wide = find(root, 'tileWords'), find(root, 'wide')
+    words, wide, ta = find(root, 'tileWords'), find(root, 'wide'), find(root, 'tileAudio')
     assert words.mapToItem(root, QPointF(0, 0)).y() >= 392 and words.y()+words.height() <= wide.y(), (name, words.property('text'))
-    assert wide.mapToItem(root, QPointF(0, 0)).y() >= 499 and wide.mapToItem(root, QPointF(0, wide.height())).y() <= 499+397-12, name
+    assert wide.mapToItem(root, QPointF(0, 0)).y() >= 499 and wide.y()+wide.height() <= ta.y() and ta.mapToItem(root, QPointF(0, ta.height())).y() <= 499+397-12, name
+    for k in (0, 1):
+        seg, txt = find(root, f'tileAudio{k}'), find(root, f'tileAudioText{k}')
+        assert txt.property('paintedWidth') < seg.width()-12, (name, k, txt.property('text'), txt.property('paintedWidth'))
     if name in ('plug', 'bad'): view.grabWindow().save(str(base/f'out/panel-{name}.png'))
+root.setProperty('keepCarAudio', 1); QTest.qWait(20)
+view.grabWindow().save(str(base/'out/header-tile-car-audio.png'))
+root.setProperty('keepCarAudio', 0); QTest.qWait(20)
 for key in good:
     root.setProperty(key, states['play'].get(key, 0))
 QTest.qWait(20)
@@ -261,6 +267,12 @@ b, w, t = (find(root, n) for n in ('wide', 'tileWords', 'wideText'))
 def middle(o): return o.mapToItem(root, QPointF(o.width()/2, o.height()/2))
 assert b.isVisible() and not find(root, 'carplay').isVisible() and abs(middle(b).x()-384) < 2 and middle(w).y() < middle(b).y() and t.property('lineCount') == 1 and t.width() < b.width()-40
 press('wide'); assert asked == [1] and not calls; asked.clear()
+# Tile audio segmented selector picks CarPlay or Radio/BT without triggering wantsFullScreen
+for keep in (0, 1):
+    root.setProperty('keepCarAudio', keep); QTest.qWait(20)
+    calls.clear(); asked.clear(); press('tileAudio0'); press('tileAudio1')
+    assert calls == [action.DisableCarAudio, action.EnableCarAudio] and not asked, (keep, calls, asked)
+root.setProperty('keepCarAudio', 0); calls.clear(); asked.clear()
 # In the live tile only the margins open the whole screen. Both ends of the video
 # must reach the phone, even when the banner leaves just 397 pixels.
 for key, value in dict(videoWidth=589, videoHeight=397, videoY=0, tileVideo=1).items():

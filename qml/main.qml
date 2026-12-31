@@ -18,7 +18,7 @@ Item {
     property int videoY: 0
     // The radio keeps the touches in the upper part of the open tile (banner), but its own titles are only 66 high. Ours is too, and
     // what is below it begins 6 lines later: so much higher than the part that can be touched. Buttons stay in that part.
-    property string version: "1.0.21 beta"
+    property string version: "1.0.21 beta.1"
     property int activePane: 0
     property int nativeHost: 0
     property int running: 0
@@ -200,9 +200,11 @@ Item {
                 MouseArea { id: gearTap; anchors.fill: parent; onClicked: page=page ? 0 : 1 }
             }
         }
+        // A touch outside live video or the tile audio toggle opens the whole screen.
+        MouseArea { id: larger; anchors.fill: parent; z: 0; enabled: !full && !!nativeHost; onClicked: root.wantsFullScreen() }
         Column {
-            visible: !big && !tileVideo
-            anchors.centerIn: parent; width: parent.width-72; spacing: pane.height>440 ? 18 : 22
+            visible: !big && !tileVideo; z: 1
+            anchors.centerIn: parent; width: parent.width-72; spacing: pane.height>440 ? 16 : 14
             Image { visible: pane.height>440; anchors.horizontalCenter: parent.horizontalCenter; height: 150; width: Math.round(150*sourceSize.width/sourceSize.height); smooth: true; source: "devices.png" }
             Text {
                 visible: pane.height>300
@@ -220,8 +222,35 @@ Item {
             Rectangle {
                 objectName: "wide"
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: 352; height: 86; radius: 43; color: larger.pressed ? "#0055b7" : "#076bdf"
+                width: 352; height: 76; radius: 38; color: larger.pressed ? "#0055b7" : "#076bdf"
                 Text { objectName: "wideText"; anchors.centerIn: parent; font.pixelSize: 29; font.bold: true; color: "white"; text: "Full screen" }
+            }
+            Rectangle {
+                id: tileAudio; objectName: "tileAudio"
+                visible: pane.height>300
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 440; height: 56; radius: 28; color: "#26262a"
+                Repeater {
+                    model: 2
+                    Rectangle {
+                        objectName: "tileAudio"+index
+                        width: (tileAudio.width-12)/2; height: 46; radius: 23
+                        x: 5+index*(width+2); y: 5
+                        color: keepCarAudio===index ? (index ? "#289c4c" : "#076bdf") : tileAudioTap.pressed ? "#39393d" : "transparent"
+                        Text {
+                            objectName: "tileAudioText"+index
+                            anchors.centerIn: parent; width: parent.width-16; horizontalAlignment: Text.AlignHCenter; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 14
+                            font.pixelSize: 22; font.bold: keepCarAudio===index
+                            color: keepCarAudio===index ? "white" : secondary
+                            text: index ? "Radio / BT" : "CarPlay audio"
+                        }
+                        MouseArea {
+                            id: tileAudioTap
+                            anchors.fill: parent; enabled: !full && !tileVideo && libraries!==1
+                            onClicked: root.probe(index ? Action.EnableCarAudio : Action.DisableCarAudio)
+                        }
+                    }
+                }
             }
         }
         Item {
@@ -564,7 +593,7 @@ Item {
             objectName: "carplay"
             x: Math.floor((parent.width-width)/2); y: tileVideo ? videoY : 0
             width: tileVideo ? videoWidth : parent.width; height: tileVideo ? videoHeight : parent.height
-            visible: !!playing && !settings && (big || !!tileVideo); z: 1; color: "black"
+            visible: !!playing && !settings && (big || !!tileVideo); z: 2; color: "black"
             Text { visible: !resizeEnabled || !mainPictures; anchors.centerIn: parent; font.pixelSize: 26; color: secondary; text: "Waiting for CarPlay…" }
             // As Qt 5.1 has it. It says nothing of a finger that leaves while there are more than maximumTouchPoints,
             // so let them all in and choose here which two go to the phone.
@@ -601,7 +630,5 @@ Item {
                 onCanceled: tell(touchPoints,0)
             }
         }
-        // A touch outside live video still opens the whole screen.
-        MouseArea { id: larger; anchors.fill: parent; z: tileVideo ? 0 : 3; enabled: !full && !!nativeHost; onClicked: root.wantsFullScreen() }
     }
 }
